@@ -42,8 +42,8 @@ styles, tooling and tests, deployment controls, assets, and licensing.
 Before removing or consolidating code, trace callers and implicit consumers
 such as Hugo template lookups. Identify where each supported behavior will
 survive. Update affected tests, configuration, and docs when a contract changes.
-For performance changes, weigh the expected gain on a realistic workload
-against the maintenance cost.
+For performance claims, compare the same metric on the same workload before
+and after. Label unmeasured gains as estimates and weigh maintenance cost.
 
 ## Finish with evidence
 
