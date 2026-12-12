@@ -5,10 +5,13 @@ runs the tooling, and Caddy serves the generated `dist/` directory.
 
 ## Work in scope
 
-Use the request to define the outcome and how to verify it. Preserve existing
-changes. Make and disclose material, reversible assumptions within scope.
-Honor requests to discuss or report before editing. Finish authorized work and
-its checks. Ask when intent, scope, or authorization needs a decision.
+Preserve existing changes. Honor requests to discuss or report before editing.
+Complete authorized work and verify the requested result. Make reversible
+choices within scope and disclose material assumptions.
+
+If an approach fails, try another within scope. Ask before changing the
+requested outcome. If a decision, permission, or dependency blocks part of
+the task, finish independent work and explain what remains blocked and why.
 
 Use subagents as needed for independent investigation, testing, or review.
 Scope assignments, coordinate edits, and verify findings.
@@ -39,26 +42,32 @@ bun run build               # recreates dist/ and checks generated output
 Keep ports configurable. `SITE_BASE_URL` takes an HTTP(S) origin without a
 subpath. See [.env.example](.env.example).
 
-Choose checks for the changed behavior. CI runs formatting and `bun run test`
-in the image build, then checks HTTP 200/404. Run formatting locally for agent
-docs, which the image build excludes. Run `test:deploy` separately for deployment
-changes. It uses temporary Git repositories, a POSIX shell, and simulated Docker.
-Verify layout and native interaction in a browser when available. Review the
-diff or compare with a saved baseline if `.git` is absent. Report the outcome,
-checks, and material limits in a self-contained reply.
+If `.git` is absent, save a baseline before editing. Review the diff and report
+what the relevant checks verified and any gaps.
+
+CI runs formatting, `bun run test`, and the build in Docker, then checks HTTP
+200 and 404. Choose local checks for the affected behavior.
+
+- Check changed wording and links in the rebuilt page, such as `dist/index.html`
+  for the homepage.
+- Verify changes to layout or native interactions in a browser when available.
+- Run `bun run format:check` locally for agent docs, which the image excludes.
+  For skill changes, try a representative request and one outside the skill’s
+  scope. Check skill selection and the proposed actions.
+- For deployment changes, run `bun run test:deploy` separately. It uses temporary
+  Git repositories, a POSIX shell, and simulated Docker.
 
 ## Site and code conventions
 
-- Follow `.prettierrc.json` and `scripts/format.mjs`. Format root docs and
-  `.agents/` Markdown. See `.prettierignore` for Hugo content, archetypes,
-  Markdown fixtures, and the dynamic heading hook.
-- Group imports as native, external, then local, with blank lines between groups.
-  Alphabetize module paths and named imports. Review side-effect order after
-  `bun run lint:fix`.
+- [The format script](scripts/format.mjs) and [.prettierignore](.prettierignore)
+  define Prettier’s scope. [ESLint](eslint.config.mjs) enforces alphabetized
+  imports in native, external, then local groups. Review side-effect import
+  order after `bun run lint:fix`.
 - Preserve Newsreader, yellow accents, Pale Blue Dot and Earth’s position,
-  and existing wording unless requested. The Discord control sets its card
-  layout. Blockquotes use a yellow left rule, italic prose, upright code and
-  math, and no fill.
+  and existing wording unless requested. Blockquotes use a yellow left rule,
+  italic prose, upright code and math, and no fill.
+- Keep `layouts/partials/site-images.html`. Check its generated icons, preview
+  image, and metadata when changing them. Discord determines its own card layout.
 - Keep the biography visible with “On this page” links. Start articles from
   `archetypes/default.md` with `format: post` or `format: essay`. Writing is
   intentionally empty. Keep the archive introduction and suppress writing and tag
@@ -67,7 +76,7 @@ checks, and material limits in a self-contained reply.
   build-time math with MathML, equation references, endnotes, backlinks, and
   accessible footnote previews.
   Render `.Content` before reading page state or selecting assets in
-  `layouts/_default/baseof.html`. Keep `layouts/partials/site-images.html`.
+  `layouts/_default/baseof.html`.
 - Show article Contents for at least two H2/H3 entries, counting an optional
   Abstract and excluding the title. With JavaScript, desktop starts open outside
   the reading column with a plain-text heading. Closing and reopening preserve
@@ -92,17 +101,18 @@ checkout. In development, exercise `deploy.sh` only through the isolated
 Use the installed gateway configured by `SITE_GATEWAY` for production.
 Keep its path and credentials private. Inspect supported actions when needed.
 
-- After an authorized push to `origin/master`, run `check`. Run `deploy` only when
-  separately authorized. `check` validates the Git revision.
-- `deploy-local` publishes working files without a commit or push. For an
-  authorized history reset, use `reset-stage` and pass only the approved digest
-  to the requested reset action. A successful reset can remove the local
-  `.git`. When reviewing a snapshot, check the local T3 transfer exclusions
-  separately from Git and Docker ignores.
-- After deployment, run `health` and verify [the public site](https://solfroe.com/).
-  `status` confirms gateway access only.
+- After an authorized push to `origin/master`, run `check` to validate the GitHub
+  revision. Run `deploy` only when separately authorized.
+- `snapshot` computes a local digest of the working files. Review
+  `.t3-transfer-exclude` separately from Git and Docker ignores. When authorized,
+  use `deploy-local` to publish the working files without a commit or push.
+- For an authorized history reset, use `reset-stage` and pass only the approved
+  digest to the requested reset action. A successful reset can remove the local
+  `.git`.
+- After deployment, run `health` and verify the expected result on
+  [the public site](https://solfroe.com/). `status` confirms gateway access only.
 - Changes to `deploy.sh`, `compose.yaml`, `Dockerfile`, `Caddyfile`, or
-  `.dockerignore` require separate review and an updated production policy pin.
-  Respect gateway rejections. Preserve build before replacement and rollback.
-  Keep `deploy.sh` executable, tracked with its tests, and outside the Docker
-  build context. Its `--pull` option requires a clean branch.
+  `.dockerignore` require separate review. Respect gateway rejections. Build
+  before replacing the running site and preserve rollback. Keep `deploy.sh`
+  executable, tracked with its tests, and outside the Docker build context.
+  Its `--pull` option requires a clean branch.

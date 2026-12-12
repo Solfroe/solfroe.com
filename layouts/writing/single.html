@@ -2,7 +2,9 @@
 	{{ $hasContents := .Store.Get "hasContents" }}
 	<article class="shell">
 		<header class="article-intro">
-			<a class="all-writing" href="/writing/">← All writing</a>
+			{{ with (site.GetPage "/writing").RelPermalink }}
+				<a class="all-writing" href="{{ . }}">← All writing</a>
+			{{ end }}
 			<h1>{{ partial "text.html" .Title }}</h1>
 			{{ with .Params.subtitle }}<p class="subtitle">{{ partial "text.html" . }}</p>{{ end }}
 			{{ partial "tags.html" . }}

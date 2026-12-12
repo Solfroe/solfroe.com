@@ -11,20 +11,21 @@ work involves test design or pruning. Paths below are relative to the project ro
 
 ## Define the result
 
-For a defect, identify how to observe the failure and what should happen instead.
-For a refactor, identify the demonstrated problem and the behavior to preserve.
-Follow the affected entry points and consumers. For an audit, record the areas
-reviewed, evidence, findings, and remaining gaps in working notes. A whole-project
-audit covers rendering and publication, browser behavior and styles, tooling and
-tests, deployment controls, assets, and licensing.
+Check the premise against the implementation and its consumers. Distinguish
+configured rules from incidental patterns in nearby files. For a defect,
+reproduce the failure when possible and identify the expected result. For a
+refactor, name the problem and capture the behavior to preserve.
+
+For an audit, track coverage, evidence, findings, and gaps in working notes.
+A whole-project audit covers rendering and publication, browser behavior and
+styles, tooling and tests, deployment controls, assets, and licensing.
 
 ## Trace the relevant boundary
 
 - **Writing and archives.** Follow frontmatter through `layouts/partials/writing.html`,
-  the homepage, the list template, and RSS. `scripts/test.mjs` exercises enabled
-  archives with fixture articles and checks route suppression on an empty build.
-  Keep drafts, future publication, and disabled routes distinct. Empty production
-  content alone gives no basis to remove article features.
+  the homepage, the list template, and RSS. Keep drafts, future publication,
+  and disabled routes distinct. Article features remain supported while
+  writing is disabled.
 - **Render state.** Follow the markup hooks and equation shortcodes through page
   Store values to `layouts/_default/baseof.html`. Content rendering can affect
   Contents, math, and footnote assets even when templates compile.
@@ -38,18 +39,20 @@ tests, deployment controls, assets, and licensing.
   shutdown matter. Before removing assets, trace generated URLs and licensing
   as well as source references.
 
-Reuse existing code when it serves the same responsibility. Preserve behavior
-callers rely on and update affected tests, configuration, or docs when a contract
-changes. Justify performance complexity against a plausible workload and benefit.
+Before removing or consolidating code, trace callers and implicit consumers
+such as Hugo template lookups. Identify where each supported behavior will
+survive. Update affected tests, configuration, and docs when a contract changes.
+For performance changes, weigh the expected gain on a realistic workload
+against the maintenance cost.
 
 ## Finish with evidence
 
-Verify through the normal entry point. Exercise fixture articles for article
-rendering changes, since the regular build has no articles. Follow the repository
-guide for deployment control review and checks.
+Repeat the failing case through the normal entry point after a fix. For a
+refactor, compare results before and after with the same inputs. For article
+rendering, run `bun scripts/test.mjs`. It exercises fixture articles and checks
+route suppression on an empty build. The regular build has no articles.
 
-For an audit, review the diff and revisit the requested coverage after fixes.
-Continue while evidence supports material work within scope. For each unresolved
-finding, note the evidence and affected behavior. Report what was verified and
-which areas remain unreviewed. An audit with no justified changes is complete
-once the requested coverage has been assessed.
+For audits, revisit the requested coverage after fixes until a fresh review
+finds no further material issues you can resolve in scope. Report unreviewed
+areas and the evidence and impact of unresolved findings. An audit can
+conclude that no changes are warranted.

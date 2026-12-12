@@ -56,7 +56,9 @@
 				{{ range $pages.ByDate.Reverse }}
 					<li>
 						<article class="writing-entry">
-							<h2><a href="{{ .RelPermalink }}">{{ partial "text.html" .Title }}</a></h2>
+							{{/* Keep the article itself as the sole link, even for a linked Markdown title. */}}
+							{{ $title := partial "text.html" .Title | replaceRE `</?a(?:\s[^>]*)?>` "" | safeHTML }}
+							<h2><a href="{{ .RelPermalink }}">{{ $title }}</a></h2>
 							<div class="writing-metadata">
 								{{ partial "publication-date.html" . }}
 								{{ partial "tags.html" . }}

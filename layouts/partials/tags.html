@@ -1,7 +1,13 @@
 {{ with .GetTerms "tags" }}
 	<ul class="tags" role="list" aria-label="Tags">
 		{{ range . }}
-			<li><a href="{{ .RelPermalink }}">#{{ .Data.Term }}</a></li>
+			<li>
+				{{ if .RelPermalink }}
+					<a href="{{ .RelPermalink }}">#{{ .Data.Term }}</a>
+				{{ else }}
+					#{{ .Data.Term }}
+				{{ end }}
+			</li>
 		{{ end }}
 	</ul>
 {{ end }}

@@ -11,6 +11,7 @@ const server = spawn(
 	process.env.HUGO_BIN || 'hugo',
 	[
 		'server',
+		'--renderToMemory',
 		'--bind',
 		values.host,
 		'--port',

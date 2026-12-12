@@ -1,3 +1,7 @@
 <h{{ .Level }} id="{{ .Anchor | safeURL }}" tabindex="-1">
-	<a class="heading-link" href="#{{ .Anchor | safeURL }}">{{ .Text | safeHTML }}<span class="heading-anchor" aria-hidden="true">#</span></a>
+	{{ if strings.Contains .Text "<a " -}}
+		{{ .Text | safeHTML }}<a class="heading-link" href="#{{ .Anchor | safeURL }}" aria-label="Link to {{ .PlainText }}"><span class="heading-anchor" aria-hidden="true">#</span></a>
+	{{- else -}}
+		<a class="heading-link" href="#{{ .Anchor | safeURL }}">{{ .Text | safeHTML }}<span class="heading-anchor" aria-hidden="true">#</span></a>
+	{{- end }}
 </h{{ .Level }}>

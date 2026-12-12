@@ -39,8 +39,15 @@
 		reference.setAttribute('aria-controls', preview.id);
 		preview.setAttribute('aria-label', `Footnote ${reference.textContent}`);
 		reference.closest('sup').after(preview);
+		position();
+	}
+	function position() {
+		const rect = active.getBoundingClientRect();
+		if (rect.bottom <= 0 || rect.top >= innerHeight) {
+			preview.hidden = true;
+			return;
+		}
 		preview.hidden = false;
-		const rect = reference.getBoundingClientRect();
 		const gap = 8;
 		const inset = 16;
 		const left = Math.max(inset, Math.min(rect.left, innerWidth - preview.offsetWidth - inset));
@@ -74,7 +81,10 @@
 	window.addEventListener(
 		'scroll',
 		() => {
-			if (!preview.contains(document.activeElement)) close();
+			if (!active || preview.contains(document.activeElement)) return;
+			// Keyboard focus can precede the browser's scroll to the reference.
+			if (document.activeElement === active) position();
+			else close();
 		},
 		{ passive: true },
 	);

@@ -13,6 +13,7 @@ main() {
 	docker compose version >/dev/null
 	docker info >/dev/null
 
+	umask 077
 	lock_dir="$(git rev-parse --git-path solfroe-deploy.lock)"
 	if ! mkdir "$lock_dir" 2>/dev/null; then
 		echo "Another deployment is running. If it was interrupted, remove $lock_dir after checking." >&2
@@ -23,7 +24,8 @@ main() {
 	trap 'exit 143' TERM
 
 	if "$pull"; then
-		if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
+		status=$(git status --porcelain --untracked-files=normal)
+		if [ -n "$status" ]; then
 			echo 'The --pull option needs a clean checkout. Omit --pull to deploy local changes.' >&2
 			exit 1
 		fi
@@ -32,9 +34,24 @@ main() {
 			exit 1
 		}
 	fi
-	umask 077
 	state_dir="$(git rev-parse --git-path solfroe-deploy)"
+	if [ -L "$state_dir" ]; then
+		echo "Unsafe deployment state: $state_dir is a symbolic link." >&2
+		exit 1
+	fi
 	mkdir -p "$state_dir"
+	chmod 700 "$state_dir"
+	# The umask only protects new files. Never chmod or overwrite another file through a link.
+	for state_file in "$state_dir/current.yaml" "$state_dir/container"; do
+		if [ -e "$state_file" ] || [ -L "$state_file" ]; then
+			regular_file=$(find "$state_file" -prune -type f -links 1 -print)
+			if [ -z "$regular_file" ]; then
+				echo "Unsafe deployment state: expected a regular file with one link at $state_file." >&2
+				exit 1
+			fi
+			chmod 600 "$state_file"
+		fi
+	done
 	previous_container=$(docker compose ps -q site)
 	previous_id=''
 	if [ -n "$previous_container" ]; then
@@ -67,7 +84,8 @@ main() {
 		''|*@*|*[[:space:]]*) echo 'The site image must be a single, taggable image name.' >&2; exit 1 ;;
 	esac
 	revision=$(git rev-parse --short=12 HEAD 2>/dev/null || printf 'local')
-	if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
+	status=$(git status --porcelain --untracked-files=normal)
+	if [ -n "$status" ]; then
 		revision="$revision-dirty"
 	fi
 	SITE_IMAGE="solfroe:$revision-$(date -u +%Y%m%d%H%M%S)-$$"

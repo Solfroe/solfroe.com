@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 import { siteBaseURL } from './config.mjs';
 
@@ -71,12 +71,8 @@ export function checkSite(directory = 'dist') {
 	}
 	const origin = siteBaseURL();
 	function checkLink(file, value) {
-		const base = new URL(
-			relative(directory, file)
-				.replaceAll('\\', '/')
-				.replace(/index\.html$/, ''),
-			origin,
-		);
+		// A generated directory such as "c#" is a path segment, not a URL fragment.
+		const base = new URL(relative(directory, file).split(sep).map(encodeURIComponent).join('/'), origin);
 		const url = new URL(value, base);
 		if (url.origin !== origin.origin) return;
 		let target = join(directory, decodeURIComponent(url.pathname));

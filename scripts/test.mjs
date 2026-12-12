@@ -6,20 +6,22 @@ import { join } from 'node:path';
 
 import { checkOutput, checkSite } from './check.mjs';
 import { siteBaseURL } from './config.mjs';
-import { checkDescriptions, checkWriting } from './test-writing.mjs';
+import { hrefs, one, select } from './test-helpers.mjs';
+import { checkDescriptions, checkDraftPreview, checkWriting } from './test-writing.mjs';
+
 const temp = mkdtempSync(join(tmpdir(), 'solfroe-test-'));
 try {
 	function copyIndexes(renderArchives = true) {
 		for (const section of ['', 'writing', 'writing/posts', 'writing/essays', 'tags']) {
 			const directory = join(temp, 'content', section);
 			mkdirSync(directory, { recursive: true });
-			const suppression = 'build:\n  render: never\n  list: never\n';
-			const source = readFileSync(join('content', section, '_index.md'), 'utf8').replace(suppression, '');
-			// Exercise both the retained archives and the currently disabled routes.
-			writeFileSync(
-				join(directory, '_index.md'),
-				!renderArchives && section ? source.replace('\n---', `\n${suppression}---`) : source,
-			);
+			const suppression =
+				section === 'tags'
+					? 'cascade:\n  build:\n    render: never\n    list: never\n'
+					: 'build:\n  render: never\n  list: never\n';
+			const source = readFileSync(join('content', section, '_index.md'), 'utf8');
+			// Preview disabled routes with the site's actual frontmatter.
+			writeFileSync(join(directory, '_index.md'), renderArchives ? source.replace(suppression, '') : source);
 		}
 	}
 	copyIndexes();
@@ -36,32 +38,36 @@ try {
 			`---\ntitle: ${name}\ndate: 2026-01-01\nformat: post\n${name.startsWith('abstract-') ? 'abstract: A short abstract.\n' : ''}---\n${headings}\n`,
 		);
 	}
-	const hugo = process.env.HUGO_BIN || 'hugo';
-	const build = (...args) => {
-		rmSync(join(temp, 'out'), { recursive: true, force: true });
-		return spawnSync(
-			hugo,
-			[
-				'--contentDir',
-				join(temp, 'content'),
-				'--destination',
-				join(temp, 'out'),
-				'--baseURL',
-				siteBaseURL().href,
-				...args,
-			],
+	const out = join(temp, 'out');
+	const read = (path) => readFileSync(join(out, path), 'utf8');
+	const origin = siteBaseURL();
+	function runHugo(...args) {
+		rmSync(out, { recursive: true, force: true });
+		const result = spawnSync(
+			process.env.HUGO_BIN || 'hugo',
+			['--contentDir', join(temp, 'content'), '--destination', out, '--baseURL', origin.href, ...args],
 			{ encoding: 'utf8' },
 		);
-	};
-	const result = build();
-	assert.equal(result.status, 0, result.stdout + result.stderr);
-	checkOutput(join(temp, 'out'));
-	checkWriting(join(temp, 'out'));
-	const page = readFileSync(join(temp, 'out/writing/math-test/index.html'), 'utf8');
-	assert(page.includes('katex.min.css'), 'Math stylesheet missing');
-	assert(page.includes('katex-mathml'), 'Accessible build-time math missing');
-	assert(page.includes('eq-entropy'), 'Equation anchor missing');
-	assert(page.includes('href="#eq-entropy"'), 'Equation reference missing');
+		if (result.error) throw result.error;
+		return result;
+	}
+	function build(...args) {
+		const result = runHugo(...args);
+		assert.equal(result.status, 0, result.stdout + result.stderr);
+	}
+	build();
+	checkOutput(out);
+	checkWriting(out);
+	const page = read('writing/math-test/index.html');
+	one(page, 'link[rel="stylesheet"][href="/vendor/katex/katex.min.css"]');
+	one(page, '.article-prose p .katex-mathml math');
+	assert.equal(
+		select(page, '.math-display .katex-mathml math').length,
+		3,
+		'Both block delimiters and the numbered equation must produce MathML',
+	);
+	assert.equal(one(page, '#eq-entropy .equation-number[href="#eq-entropy"]').text.trim(), '(1)');
+	assert.equal(one(page, '.article-prose p a[href="#eq-entropy"]').text, 'equation (1)');
 	assert(!page.includes('>Published'), 'Publication label should not appear');
 	assert(!page.includes('>Updated'), 'Update label should not appear');
 	assert(page.includes('January 1, 2026'), 'Published date missing');
@@ -77,101 +83,143 @@ try {
 		'Code quotes changed: ' + page.match(/<code>[\s\S]*?<\/code>/g),
 	);
 	assert(!page.includes('katex.min.js'), 'Math should require no client JavaScript');
-	const home = readFileSync(join(temp, 'out/index.html'), 'utf8');
-	assert(home.includes('class="biography"'), 'Biography missing');
-	assert(!home.includes('<details'), 'Homepage biography must be permanently visible');
-	assert(home.includes('aria-label="On this page"'), 'Homepage navigation label missing');
-	assert(home.includes('href="/writing/">some of my writing</a>'), 'Homepage writing invitation missing');
-	assert(!home.includes('class="writing-list"'), 'Article lists must live in the archive');
-	assert(home.includes('<a href="/">Ishmaam Khan</a>'), 'Homepage name must reset the URL');
-	new HTMLRewriter()
-		.on('nav nav', {
-			element() {
-				assert.fail('Contents must not nest navigation landmarks');
-			},
-		})
-		.transform(home);
-	const essays = readFileSync(join(temp, 'out/writing/essays/rss.xml'), 'utf8');
-	assert(essays.includes('/writing/math-test/'), 'Essay filtering failed');
-	assert(!essays.includes('/writing/tagged-post-test/'), 'Post leaked into essay feed');
-	assert(page.includes('/js/contents.'), 'Sectioned essay should load navigation');
+	const home = read('index.html');
+	assert.equal(select(home, 'details, nav nav, .writing-list, .contents-reopen').length, 0);
+	assert.deepEqual(hrefs(home, '.biography:not([hidden]) nav[aria-label="On this page"] a'), [
+		'#computers',
+		'#science',
+		'#philosophy',
+		'#other-things',
+	]);
+	assert.equal(one(home, '.intro a[href="/writing/"]').text, 'some of my writing');
+	assert.equal(one(home, '.site-name a[href="/"]').text, 'Ishmaam Khan');
+	one(home, 'button.theme-toggle[role="switch"][hidden]');
+	const copy = one(home, 'button[data-copy][hidden]').attributes['data-copy'];
+	assert(copy && one(home, '.discord-fallback:not([hidden])').text.includes(copy), 'No-JS username missing');
+	one(home, 'script[src^="/js/main."][defer]');
 	assert(!home.includes('/js/contents.'), 'Homepage should not load article navigation');
-	assert(page.includes('aria-controls="article-navigation"'), 'Contents control missing');
-	assert(page.includes('aria-label="Close contents"'), 'Accessible sidebar close button missing');
-	assert(page.includes('class="contents-reopen"'), 'Sidebar reopening control missing');
-	assert(!home.includes('contents-reopen'), 'Homepage should not have sidebar controls');
-	assert(page.includes('class="subtitle"'), 'Essay subtitle missing');
-	assert(page.includes('href="#abstract">Abstract</a>'), 'Abstract missing from Contents');
-	for (const [name, expected] of [
-		['one-section', false],
-		['two-sections', true],
-		['abstract-only', false],
-		['abstract-and-section', true],
+
+	const preview = one(home, 'meta[property="og:image"]').attributes.content;
+	assert.equal(new URL(preview).origin, origin.origin, 'Social previews require an absolute URL');
+	assert.equal(one(page, 'meta[property="og:image"]').attributes.content, preview);
+	assert.equal(one(home, 'meta[name="twitter:image"]').attributes.content, preview);
+	for (const dimension of ['width', 'height'])
+		assert.equal(one(home, `meta[property="og:image:${dimension}"]`).attributes.content, '300');
+	for (const [url, size] of [
+		[preview, 300],
+		[one(home, 'link[rel="icon"][sizes="64x64"]').attributes.href, 64],
+		[one(home, 'link[rel="apple-touch-icon"][sizes="180x180"]').attributes.href, 180],
 	]) {
-		const article = readFileSync(join(temp, `out/writing/${name}/index.html`), 'utf8');
-		for (const marker of ['has-contents', 'class="article-contents"', 'class="contents-reopen"', '/js/contents.'])
-			assert.equal(
-				article.includes(marker),
-				expected,
-				`${name}: inconsistent Contents eligibility for ${marker}`,
-			);
-		assert(!/<details[^>]*\bopen\b/.test(article), 'Inline Contents must start collapsed');
-		if (name === 'abstract-and-section') assert(article.includes('href="#abstract">Abstract</a>'));
+		const image = new URL(url, origin);
+		assert.equal(image.origin, origin.origin);
+		const metadata = await new Bun.Image(Bun.file(join(out, image.pathname))).metadata();
+		assert.deepEqual([metadata.format, metadata.width, metadata.height], ['png', size, size], url);
 	}
-	const postFixture = readFileSync(join(temp, 'out/writing/post-test/index.html'), 'utf8');
+	for (const [html, type, path] of [
+		[home, 'Person', '/'],
+		[page, 'BlogPosting', '/writing/math-test/'],
+	]) {
+		const data = JSON.parse(one(html, 'script[type="application/ld+json"]').text);
+		assert.equal(data['@type'], type);
+		assert.equal(data.url, new URL(path, origin).href);
+	}
+
+	for (const [name, targets] of [
+		['one-section', []],
+		['two-sections', ['#first-section', '#second-section']],
+		['abstract-only', []],
+		['abstract-and-section', ['#abstract', '#one-section']],
+		['math-test', ['#abstract', '#inline-and-block-math', '#references']],
+	]) {
+		const article = read(`writing/${name}/index.html`);
+		const expected = targets.length ? 1 : 0;
+		for (const selector of [
+			'body.has-contents',
+			'.article-contents',
+			'.contents-reopen',
+			'script[src^="/js/contents."]',
+		])
+			assert.equal(select(article, selector).length, expected, `${name}: inconsistent Contents for ${selector}`);
+		assert.equal(select(article, 'details[open]').length, 0, 'Inline Contents must start collapsed');
+		if (!expected) continue;
+		const summary = one(article, 'details.article-contents > summary[aria-controls="article-navigation"]');
+		assert.equal(summary.text.trim(), 'Contents');
+		assert.equal(one(article, '.contents-heading[hidden] > span').text.trim(), 'Contents');
+		one(article, '.publication button.contents-reopen[hidden][aria-controls="article-navigation"]');
+		one(article, '.contents-heading[hidden] button.contents-close[aria-label="Close contents"]');
+		assert.deepEqual(hrefs(article, '#article-navigation nav a'), targets);
+		for (const target of targets) one(article, `${target}[tabindex="-1"]`);
+		if (targets.includes('#abstract')) assert.equal(one(article, 'nav a[href="#abstract"]').text, 'Abstract');
+	}
+	const postFixture = read('writing/post-test/index.html');
 	assert(!postFixture.includes('/js/contents.'), 'Unsectioned article loads unused navigation');
 	assert(postFixture.includes('An italic subtitle for a post'), 'Post subtitle missing');
-	assert(postFixture.includes('katex-mathml'), 'Post math missing');
-	for (const article of [page, postFixture]) {
-		assert(article.includes('class="footnote-ref"'), 'Footnote reference missing');
-		assert(article.includes('class="footnote-backref"'), 'Footnote return link missing');
-		assert(article.includes('/js/footnotes.'), 'Footnote previews missing');
+	one(postFixture, '.article-prose p .katex-mathml math');
+	for (const [article, count] of [
+		[page, 1],
+		[postFixture, 2],
+	]) {
+		const references = select(article, 'sup[id] > a.footnote-ref');
+		assert.equal(references.length, count);
+		const note = one(article, '.footnotes li[id]').attributes.id;
+		for (const ref of references) assert.equal(ref.attributes.href, `#${note}`);
+		const targets = select(article, 'sup[id]').map(({ attributes }) => `#${attributes.id}`);
+		assert.equal(targets.length, count);
+		assert.deepEqual(
+			hrefs(article, '.footnotes a.footnote-backref'),
+			targets,
+			'Each reference needs its own return link',
+		);
+		one(article, 'script[src^="/js/footnotes."]');
 	}
 	assert(postFixture.includes('A second paragraph'), 'Multi-paragraph footnote missing');
-	assert(postFixture.match(/class="footnote-ref"/g).length === 2, 'Repeated footnote references missing');
 	assert(!home.includes('/js/footnotes.'), 'Homepage loads unused footnote script');
-	const post = readFileSync(join(temp, 'out/writing/tagged-post-test/index.html'), 'utf8');
+	const post = read('writing/tagged-post-test/index.html');
+	assert(!post.includes('/js/footnotes.'), 'Article without notes loads previews');
 	assert(!post.includes('katex.min.css'), 'Non-math post loads math assets');
-	const rss = readFileSync(join(temp, 'out/writing/rss.xml'), 'utf8');
+	const rss = read('writing/rss.xml');
+	const introduction = Bun.XML.parse(rss).rss.channel.description;
+	assert(introduction?.trim(), 'Writing introduction missing');
 	assert(rss.includes('A “quoted” title'), 'RSS typography inconsistent');
 	assert(rss.includes('<title>Code &amp; tools</title>'), 'RSS titles must escape XML characters');
 	assert(rss.includes('<description>Tools &amp; code for a small project.</description>'));
+	assert(rss.includes('Inline math also works in posts: E = mc^2.'), 'RSS summaries should include math once');
+	assert(rss.includes('Literal code: *stars*.'), 'RSS must not render inline code as Markdown');
+	assert(rss.includes('z&lt;w See equation (1).'), 'RSS must escape the equation and keep its reference');
+	assert(rss.includes('An in-body title One section A minor heading'), 'RSS headings should be plain text');
 	assert(page.includes('<pre><code class="language-js">'), 'Fenced code should use plain semantic markup');
 	assert(!page.includes('class="chroma"'), 'Unused syntax-token markup should not be generated');
-	for (const [shipped, upstream] of [
-		['static/licenses/cc0.txt', 'LICENSE'],
-		['static/licenses/katex.txt', 'node_modules/katex/LICENSE'],
-		['static/licenses/newsreader.txt', 'node_modules/@fontsource-variable/newsreader/LICENSE'],
-	])
-		assert.equal(readFileSync(shipped, 'utf8'), readFileSync(upstream, 'utf8'), `Outdated license: ${shipped}`);
+	for (const [license, upstream] of [
+		['licenses/cc0.txt', 'LICENSE'],
+		['licenses/katex.txt', 'node_modules/katex/LICENSE'],
+		['licenses/newsreader.txt', 'node_modules/@fontsource-variable/newsreader/LICENSE'],
+	]) {
+		const expected = readFileSync(upstream);
+		for (const dir of ['static', out])
+			assert.deepEqual(readFileSync(join(dir, license)), expected, `Outdated license: ${license}`);
+	}
 	const writingIndex = join(temp, 'content/writing/_index.md');
 	const originalWriting = readFileSync(writingIndex, 'utf8');
 	const changedDescription = 'Notes & ideas about writing.';
 	writeFileSync(writingIndex, originalWriting.replace(/^description:.*$/m, `description: "${changedDescription}"`));
-	assert.equal(build().status, 0);
-	checkDescriptions(join(temp, 'out'), changedDescription);
-	assert.equal(
-		readFileSync(join(temp, 'out/index.html'), 'utf8'),
-		home,
-		'Writing changes must not alter the homepage',
-	);
+	build();
+	checkDescriptions(out, changedDescription);
+	assert.equal(read('index.html'), home, 'Writing changes must not alter the homepage');
 	writeFileSync(writingIndex, originalWriting);
 	const invalidFile = join(temp, 'content/writing/invalid.md');
 	for (const format of ['', 'format: typo\n']) {
 		writeFileSync(invalidFile, `---\ntitle: Invalid\ndate: 2026-01-01\n${format}---\nText.\n`);
-		const invalid = build();
+		const invalid = runHugo();
 		assert.notEqual(invalid.status, 0, 'Invalid writing format must fail the build');
 		assert((invalid.stdout + invalid.stderr).includes('format must be post or essay'));
 	}
 	rmSync(invalidFile);
-	writeFileSync(
-		join(temp, 'content/writing/draft.md'),
-		'---\ntitle: Draft\ndate: 2026-01-01\nformat: post\ntags: [programming, draft-only]\ndraft: true\n---\nDraft text.\n',
-	);
-	assert.equal(build().status, 0);
-	assert(!existsSync(join(temp, 'out/writing/draft/index.html')), 'Draft leaked into the production build');
-	assert(!existsSync(join(temp, 'out/tags/draft-only/index.html')), 'Draft-only tag leaked into production');
-	assert(!readFileSync(join(temp, 'out/tags/index.html'), 'utf8').includes('#draft-only'));
+	const draft = join(temp, 'content/writing/draft.md');
+	cpSync('tests/fixtures/draft.md', draft);
+	build();
+	assert(!existsSync(join(out, 'writing/draft/index.html')), 'Draft leaked into the production build');
+	assert(!existsSync(join(out, 'tags/draft-only/index.html')), 'Draft-only tag leaked into production');
+	assert(!read('tags/index.html').includes('#draft-only'));
 	for (const path of [
 		'writing/index.html',
 		'writing/posts/index.html',
@@ -180,36 +228,44 @@ try {
 		'writing/rss.xml',
 		'writing/posts/rss.xml',
 	])
-		assert(!readFileSync(join(temp, 'out', path), 'utf8').includes('/writing/draft/'), `Draft leaked into ${path}`);
-	assert.equal(build('--buildDrafts').status, 0);
-	assert(existsSync(join(temp, 'out/writing/draft/index.html')), 'Draft preview omitted draft content');
-	assert(
-		readFileSync(join(temp, 'out/tags/draft-only/index.html'), 'utf8').includes('/writing/draft/'),
-		'Draft tag preview missing',
-	);
+		assert(!read(path).includes('/writing/draft/'), `Draft leaked into ${path}`);
+	build('--buildDrafts');
+	assert(existsSync(join(out, 'writing/draft/index.html')), 'Draft preview omitted draft content');
+	checkOutput(out);
+	checkDraftPreview(out);
 	rmSync(join(temp, 'content/writing/math-test.md'));
-	assert.equal(build().status, 0);
-	const emptyEssays = readFileSync(join(temp, 'out/writing/essays/index.html'), 'utf8');
+	build();
+	const emptyEssays = read('writing/essays/index.html');
 	assert(emptyEssays.includes('No essays yet.'), 'Empty essay archive missing');
 	assert(emptyEssays.includes('/writing/essays/rss.xml'), 'Empty essay archive lost its feed');
-	assert(!readFileSync(join(temp, 'out/writing/essays/rss.xml'), 'utf8').includes('<item>'));
+	assert(!read('writing/essays/rss.xml').includes('<item>'));
 	for (const name of readdirSync(join(temp, 'content/writing')))
 		if (name.endsWith('.md') && name !== '_index.md') rmSync(join(temp, 'content/writing', name));
-	assert.equal(build().status, 0);
-	checkSite(join(temp, 'out'));
-	assert(readFileSync(join(temp, 'out/writing/index.html'), 'utf8').includes('No writing yet.'));
-	assert(readFileSync(join(temp, 'out/tags/index.html'), 'utf8').includes('No tags yet.'));
-	assert(!readFileSync(join(temp, 'out/index.html'), 'utf8').includes('some of my writing'));
-	assert(!readFileSync(join(temp, 'out/rss.xml'), 'utf8').includes('<item>'));
+	build();
+	checkSite(out);
+	assert(read('writing/index.html').includes('No writing yet.'));
+	assert(read('tags/index.html').includes('No tags yet.'));
+	assert(!read('index.html').includes('some of my writing'));
+	assert(!read('rss.xml').includes('<item>'));
+	cpSync('tests/fixtures/draft.md', draft);
+	build('--buildDrafts');
+	assert(!read('index.html').includes('some of my writing'), 'Draft-only invitation');
 	copyIndexes(false);
-	assert.equal(build().status, 0);
-	checkOutput(join(temp, 'out'));
-	for (const route of ['writing', 'tags']) {
-		assert(!existsSync(join(temp, 'out', route)), `Disabled archive still generated: ${route}`);
-		assert(!readFileSync(join(temp, 'out/sitemap.xml'), 'utf8').includes(`/${route}/`));
-	}
-	assert(!readFileSync(join(temp, 'out/index.html'), 'utf8').includes('some of my writing'));
-	assert(existsSync(join(temp, 'out/rss.xml')), 'The site feed should remain available');
+	build('--buildDrafts');
+	checkSite(out);
+	const standalone = read('writing/draft/index.html');
+	assert(standalone.includes('Draft text.') && standalone.includes('#draft-only'));
+	assert(!standalone.includes('href=""'), 'Disabled archives must not produce empty links');
+	assert(!existsSync(join(out, 'tags')), 'Draft preview exposed disabled tag routes');
+	rmSync(draft);
+	build();
+	checkOutput(out);
+	const sitemap = read('sitemap.xml');
+	for (const route of ['writing', 'tags']) assert(!sitemap.includes(`/${route}/`));
+	assert(!read('index.html').includes('some of my writing'));
+	const disabledFeed = Bun.XML.parse(read('rss.xml')).rss.channel;
+	assert.equal(disabledFeed.description, introduction, 'Disabling archives must preserve the feed introduction');
+	assert.equal(disabledFeed.item, undefined);
 	copyIndexes();
 	writeFileSync(
 		join(temp, 'content/writing/local-date.md'),
@@ -219,12 +275,11 @@ try {
 		['2026-09-19T17:59:59Z', false],
 		['2026-09-19T18:00:01Z', true],
 	]) {
-		const dated = build('--clock', clock);
-		assert.equal(dated.status, 0, dated.stdout + dated.stderr);
-		const articlePath = join(temp, 'out/writing/local-date/index.html');
+		build('--clock', clock);
+		const articlePath = join(out, 'writing/local-date/index.html');
 		assert.equal(existsSync(articlePath), published, 'Plain dates must use the site timezone');
 		assert.equal(
-			readFileSync(join(temp, 'out/index.html'), 'utf8').includes('some of my writing'),
+			read('index.html').includes('some of my writing'),
 			published,
 			'Homepage invitation must depend on published writing',
 		);
@@ -235,7 +290,7 @@ try {
 			'writing/rss.xml',
 			'writing/posts/rss.xml',
 		]) {
-			const output = readFileSync(join(temp, 'out', path), 'utf8');
+			const output = read(path);
 			assert.equal(output.includes('/writing/local-date/'), published, `${path}: local publication date differs`);
 			if (published && path.endsWith('.xml'))
 				assert.match(

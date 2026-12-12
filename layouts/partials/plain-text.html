@@ -1,1 +1,3 @@
-{{- return (partial "text.html" . | plainify | htmlUnescape) -}}
+{{- /* Preserve inline TeX once in metadata, without KaTeX's visual and accessible copies. */ -}}
+{{- $source := replaceRE `\\\((.*?)\\\)` "`$1`" . -}}
+{{- return (partial "text.html" $source | plainify | htmlUnescape) -}}

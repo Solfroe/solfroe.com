@@ -40,8 +40,11 @@
 				title="{{ partial "feed-title.html" $ }}"
 			/>
 		{{ end }}
-		{{ if or (.Store.Get "hasMath") .Params.math }}
-			<link rel="stylesheet" href="/vendor/katex/katex.min.css" />
+		{{/* Titles, abstracts and archive entries can render math after the head. */}}
+		{{ with (templates.Defer (dict "data" page)) }}
+			{{- if or (.Store.Get "hasMath") .Params.math -}}
+				<link rel="stylesheet" href="/vendor/katex/katex.min.css" />
+			{{- end -}}
 		{{ end }}
 		{{ partial "structured-data.html" . }}
 	</head>

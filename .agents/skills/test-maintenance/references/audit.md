@@ -31,9 +31,10 @@ boundary. Record the test location, protected behavior, credible failure, decisi
 and evidence for retention, repair, consolidation, removal, or deferral.
 
 For removal or consolidation, identify the exact surviving assertions and what
-must transfer, or establish that the contract itself has been retired. Defer a
-removal when preservation is uncertain. Keep independent security, privacy,
-persistence, configuration, recovery, and externally consumed output contracts.
+must transfer, or establish that the contract itself has been retired. If the
+evidence is incomplete, retain that case, record the gap, and continue with
+independent candidates. Preserve distinct security, privacy, persistence,
+configuration, recovery, and externally consumed output contracts.
 For example, real Git work preservation and simulated rollback command order
 each protect behavior that a successful HTTP probe cannot establish.
 
@@ -50,10 +51,10 @@ scope. Otherwise keep its evidence and report it.
 
 Run affected suites and applicable repository checks. Reuse valid results when
 inputs and coverage are unchanged. For material pruning, use independent review
-where available to compare removed proof with the surviving tests. Revisit
-the agreed scope and address any further material findings supported by evidence.
+where available to compare removed assertions with the surviving tests. Revisit
+the agreed scope until review finds no further material issues you can resolve.
 Report changes, retained contracts, baseline and final results, comparable costs
-when measured, and gaps or blockers. Keep coverage when the evidence supports it.
+when measured, and gaps or blockers.
 
 ## Upstream adaptation
 

@@ -249,7 +249,7 @@ summary::-webkit-details-marker {
 	margin-left: 0.5em;
 	transition: opacity 0.15s ease;
 }
-:is(h2, h3, h4):is(:hover, :focus-within, :target) .heading-anchor {
+:is(h1, h2, h3, h4, h5, h6):is(:hover, :focus-within, :target) .heading-anchor {
 	opacity: 1;
 }
 .archive-toolbar {

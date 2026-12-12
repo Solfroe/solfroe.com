@@ -60,8 +60,11 @@
 	function update() {
 		scheduled = false;
 		let current = -1;
+		// A section near the end may never reach the normal reading position.
+		const atEnd = window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1;
+		const target = atEnd ? document.querySelector(':target') : null;
 		headings.forEach((heading, index) => {
-			if (heading && heading.getBoundingClientRect().top <= 120) current = index;
+			if (heading && (heading === target || heading.getBoundingClientRect().top <= 120)) current = index;
 		});
 		links.forEach((link, index) => {
 			if (index === current) link.setAttribute('aria-current', 'location');
@@ -79,6 +82,7 @@
 		{ passive: true },
 	);
 	window.addEventListener('resize', update);
+	window.addEventListener('hashchange', update);
 	render();
 	update();
 })();
