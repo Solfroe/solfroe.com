@@ -19,21 +19,12 @@ main() {
 		echo "Another deployment is running. If it was interrupted, remove $lock_dir after checking." >&2
 		exit 1
 	fi
-	trap 'rm -f "$lock_dir/previous.yaml" "$lock_dir/candidate.yaml"; rmdir "$lock_dir"' EXIT
+	trap 'rm -f "$lock_dir/previous.yaml" "$lock_dir/candidate.yaml" "$lock_dir/saved.yaml" "$lock_dir/container"; rmdir "$lock_dir"' EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
 
-	if "$pull"; then
-		status=$(git status --porcelain --untracked-files=normal)
-		if [ -n "$status" ]; then
-			echo 'The --pull option needs a clean checkout. Omit --pull to deploy local changes.' >&2
-			exit 1
-		fi
-		branch=$(git symbolic-ref --quiet --short HEAD) || {
-			echo 'Check out a branch to use --pull, or omit --pull to deploy the current files.' >&2
-			exit 1
-		}
-	fi
+	branch=''
+	if "$pull"; then check_pull_checkout; fi
 	state_dir="$(git rev-parse --git-path solfroe-deploy)"
 	if [ -L "$state_dir" ]; then
 		echo "Unsafe deployment state: $state_dir is a symbolic link." >&2
@@ -56,7 +47,7 @@ main() {
 	previous_id=''
 	if [ -n "$previous_container" ]; then
 		previous_id=$(docker inspect --format '{{.Image}}' "$previous_container")
-		if [ -f "$state_dir/current.yaml" ] && [ -f "$state_dir/container" ] &&
+		if [ -s "$state_dir/current.yaml" ] && [ -f "$state_dir/container" ] &&
 			[ "$(cat "$state_dir/container")" = "$previous_container" ]; then
 			cp "$state_dir/current.yaml" "$lock_dir/previous.yaml"
 		else
@@ -69,11 +60,11 @@ main() {
 				exit 1
 			fi
 			SITE_IMAGE=$previous_id docker compose config site > "$lock_dir/previous.yaml"
-			cp "$lock_dir/previous.yaml" "$state_dir/current.yaml"
-			printf '%s\n' "$previous_container" > "$state_dir/container"
+			save_state "$lock_dir/previous.yaml" "$previous_container"
 		fi
 	fi
 	if "$pull"; then
+		check_pull_checkout
 		remote=${DEPLOY_REMOTE:-origin}
 		echo "Updating $branch from $remote..."
 		git pull --ff-only "$remote" "$branch"
@@ -83,38 +74,54 @@ main() {
 	case "$stable_image" in
 		''|*@*|*[[:space:]]*) echo 'The site image must be a single, taggable image name.' >&2; exit 1 ;;
 	esac
-	revision=$(git rev-parse --short=12 HEAD 2>/dev/null || printf 'local')
-	status=$(git status --porcelain --untracked-files=normal)
-	if [ -n "$status" ]; then
-		revision="$revision-dirty"
+	if "$pull"; then
+		check_pull_checkout
+		revision=$(git rev-parse --short=12 HEAD)
+	else
+		revision=$(git rev-parse --short=12 HEAD 2>/dev/null || printf 'local')
+		status=$(git status --porcelain --untracked-files=normal)
+		if [ -n "$status" ]; then revision="$revision-dirty"; fi
 	fi
 	SITE_IMAGE="solfroe:$revision-$(date -u +%Y%m%d%H%M%S)-$$"
 	export SITE_IMAGE
 	docker compose config site > "$lock_dir/candidate.yaml"
 	echo 'Building and validating the replacement while the existing site keeps running...'
 	compose_candidate build --pull site
-	if ! compose_candidate up -d --no-deps --no-build --wait --wait-timeout 60 site; then
-		echo 'Replacement failed its health check.' >&2
+	current_id=$(docker image inspect --format '{{.Id}}' "$SITE_IMAGE")
+	if "$pull"; then
+		check_pull_checkout
+		if [ "$(git rev-parse --short=12 HEAD)" != "$revision" ]; then
+			echo 'The checked-out revision changed during the build.' >&2
+			exit 1
+		fi
+	fi
+
+	# Once replacement starts, keep the lock until we have recorded or restored the service.
+	interrupted=0
+	trap 'interrupted=130' INT
+	trap 'interrupted=143' TERM
+	if ! start_site "$lock_dir/candidate.yaml" "$current_id" || [ "$interrupted" -ne 0 ]; then
+		echo 'Could not confirm a healthy replacement.' >&2
 		compose_candidate logs --tail 50 site >&2 || true
 		if [ -n "$previous_id" ]; then
 			echo "Restoring the previous image and Compose configuration..." >&2
-			docker compose --project-directory "$PWD" -f "$lock_dir/previous.yaml" up -d --no-deps --no-build --wait --wait-timeout 60 site || {
+			start_site "$lock_dir/previous.yaml" "$previous_id" || {
 				echo "Automatic rollback failed; recovery configuration: $state_dir/current.yaml" >&2
-				cp "$lock_dir/previous.yaml" "$state_dir/current.yaml"
 				exit 1
 			}
+			save_state "$lock_dir/previous.yaml" "$running_container"
 			docker image tag "$previous_id" "$stable_image"
-			cp "$lock_dir/previous.yaml" "$state_dir/current.yaml"
-			docker compose --project-directory "$PWD" -f "$state_dir/current.yaml" ps -q site > "$state_dir/container"
 			echo "Rolled back. Use docker compose --project-directory '$PWD' -f '$state_dir/current.yaml' for the restored configuration until the next successful deployment." >&2
 		fi
+		if [ "$interrupted" -ne 0 ]; then exit "$interrupted"; fi
 		exit 1
 	fi
 
-	current_id=$(docker image inspect --format '{{.Id}}' "$SITE_IMAGE")
+	save_state "$lock_dir/candidate.yaml" "$running_container"
 	docker image tag "$current_id" "$stable_image"
-	cp "$lock_dir/candidate.yaml" "$state_dir/current.yaml"
-	compose_candidate ps -q site > "$state_dir/container"
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	if [ "$interrupted" -ne 0 ]; then exit "$interrupted"; fi
 	echo 'Removing older site images; keeping the current and previous images...'
 	docker image ls --filter label=com.solfroe.app=website --format '{{.Repository}}:{{.Tag}} {{.ID}}' --no-trunc |
 		while read -r image_name image_id; do
@@ -127,6 +134,44 @@ main() {
 		done
 	echo "Deployed $revision. Listening on:"
 	compose_candidate port site 8080
+}
+
+check_pull_checkout() {
+	status=$(git status --porcelain --untracked-files=normal)
+	if [ -n "$status" ]; then
+		echo 'The --pull option needs a clean checkout. Omit --pull to deploy local changes.' >&2
+		exit 1
+	fi
+	checked_branch=$(git symbolic-ref --quiet --short HEAD) || {
+		echo 'Check out a branch to use --pull, or omit --pull to deploy the current files.' >&2
+		exit 1
+	}
+	if [ -n "$branch" ] && [ "$branch" != "$checked_branch" ]; then
+		echo 'The checked-out branch changed during deployment.' >&2
+		exit 1
+	fi
+	branch=$checked_branch
+}
+
+start_site() {
+	docker compose --project-directory "$PWD" -f "$1" up -d --no-deps --no-build --wait --wait-timeout 60 site || return 1
+	running_container=$(docker compose --project-directory "$PWD" -f "$1" ps -q site) || return 1
+	case "$running_container" in
+		''|*[[:space:]]*) echo 'Expected one running site container.' >&2; return 1 ;;
+	esac
+	running_image=$(docker inspect --format '{{.Image}}' "$running_container") || return 1
+	if [ -z "$running_image" ] || [ "$running_image" != "$2" ]; then
+		echo 'The site container is not running the expected image.' >&2
+		return 1
+	fi
+}
+
+save_state() {
+	# Finish both writes before replacing the recovery files.
+	cp "$1" "$lock_dir/saved.yaml"
+	printf '%s\n' "$2" > "$lock_dir/container"
+	mv "$lock_dir/saved.yaml" "$state_dir/current.yaml"
+	mv "$lock_dir/container" "$state_dir/container"
 }
 
 compose_candidate() {

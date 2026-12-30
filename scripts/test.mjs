@@ -3,12 +3,14 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 
 import { checkOutput, checkSite } from './check.mjs';
 import { siteBaseURL } from './config.mjs';
 import { hrefs, one, select } from './test-helpers.mjs';
 import { checkDescriptions, checkDraftPreview, checkWriting } from './test-writing.mjs';
 
+const sha256 = (bytes) => new Bun.CryptoHasher('sha256').update(bytes).digest('base64');
 const temp = mkdtempSync(join(tmpdir(), 'solfroe-test-'));
 try {
 	function copyIndexes(renderArchives = true) {
@@ -33,9 +35,10 @@ try {
 		'abstract-only': '',
 		'abstract-and-section': '## One section',
 	})) {
+		const abstract = name.startsWith('abstract-') ? 'abstract: A short abstract with \\(x\\).\n' : '';
 		writeFileSync(
 			join(temp, `content/writing/${name}.md`),
-			`---\ntitle: ${name}\ndate: 2026-01-01\nformat: post\n${name.startsWith('abstract-') ? 'abstract: A short abstract.\n' : ''}---\n${headings}\n`,
+			`---\ntitle: ${name}\ndate: 2026-01-01\nformat: post\n${abstract}---\n${headings}\n`,
 		);
 	}
 	const out = join(temp, 'out');
@@ -59,15 +62,36 @@ try {
 	checkOutput(out);
 	checkWriting(out);
 	const page = read('writing/math-test/index.html');
+	const assets = select(page, 'script[src], link[href^="/css/"]');
+	assert.equal(assets.length, 4, 'Expected the site stylesheet and three article scripts');
+	for (const { attributes } of assets) {
+		const path = attributes.src ?? attributes.href;
+		const hash = sha256(readFileSync(join(out, path)));
+		assert.equal(
+			attributes.integrity?.replaceAll('&#43;', '+'),
+			`sha256-${hash}`,
+			`Incorrect integrity for ${path}`,
+		);
+	}
+	const abstractOnly = read('writing/abstract-only/index.html');
+	one(abstractOnly, '.abstract .katex-mathml math');
+	one(abstractOnly, 'link[rel="stylesheet"][href="/vendor/katex/katex.min.css"]');
 	one(page, 'link[rel="stylesheet"][href="/vendor/katex/katex.min.css"]');
 	one(page, '.article-prose p .katex-mathml math');
 	assert.equal(
 		select(page, '.math-display .katex-mathml math').length,
-		3,
-		'Both block delimiters and the numbered equation must produce MathML',
+		4,
+		'Both block delimiters and both numbered equations must produce MathML',
 	);
-	assert.equal(one(page, '#eq-entropy .equation-number[href="#eq-entropy"]').text.trim(), '(1)');
-	assert.equal(one(page, '.article-prose p a[href="#eq-entropy"]').text, 'equation (1)');
+	for (const [id, number] of [
+		['entropy', 1],
+		['mass', 2],
+	]) {
+		const target = `#eq-${id}`;
+		one(page, `${target} [aria-label="Equation ${number}"] .katex-mathml math`);
+		assert.equal(one(page, `${target} .equation-number[href="${target}"]`).text.trim(), `(${number})`);
+		assert.equal(one(page, `.article-prose p a[href="${target}"]`).text, `equation (${number})`);
+	}
 	assert(!page.includes('>Published'), 'Publication label should not appear');
 	assert(!page.includes('>Updated'), 'Update label should not appear');
 	assert(page.includes('January 1, 2026'), 'Published date missing');
@@ -94,6 +118,13 @@ try {
 	assert.equal(one(home, '.intro a[href="/writing/"]').text, 'some of my writing');
 	assert.equal(one(home, '.site-name a[href="/"]').text, 'Ishmaam Khan');
 	one(home, 'button.theme-toggle[role="switch"][hidden]');
+	const root = { dataset: {} };
+	runInNewContext(one(home, 'head script:not([src]):not([type])').text, {
+		document: { documentElement: root },
+		localStorage: { getItem: () => 'dark' },
+		matchMedia: () => ({ matches: false }),
+	});
+	assert.equal(root.dataset.theme, 'dark', 'The built page must apply the saved theme before first paint');
 	const copy = one(home, 'button[data-copy][hidden]').attributes['data-copy'];
 	assert(copy && one(home, '.discord-fallback:not([hidden])').text.includes(copy), 'No-JS username missing');
 	one(home, 'script[src^="/js/main."][defer]');
@@ -103,17 +134,31 @@ try {
 	assert.equal(new URL(preview).origin, origin.origin, 'Social previews require an absolute URL');
 	assert.equal(one(page, 'meta[property="og:image"]').attributes.content, preview);
 	assert.equal(one(home, 'meta[name="twitter:image"]').attributes.content, preview);
+	const alt = one(home, 'meta[property="og:image:alt"]').attributes.content;
+	assert(alt?.trim(), 'Social previews need an image description');
+	assert.equal(one(home, 'meta[name="twitter:image:alt"]').attributes.content, alt);
 	for (const dimension of ['width', 'height'])
 		assert.equal(one(home, `meta[property="og:image:${dimension}"]`).attributes.content, '300');
-	for (const [url, size] of [
-		[preview, 300],
-		[one(home, 'link[rel="icon"][sizes="64x64"]').attributes.href, 64],
-		[one(home, 'link[rel="apple-touch-icon"][sizes="180x180"]').attributes.href, 180],
+	// Normalize PNG encoding. Check Earth's position visually before updating these crop snapshots.
+	for (const [url, size, expected] of [
+		[preview, 300, 'RpplBbZIinqTu0dTOv+TkprpLNRWvd6D6zKQpzyMNN0='],
+		[
+			one(home, 'link[rel="icon"][sizes="64x64"]').attributes.href,
+			64,
+			'1NSa+h4B5SXbkWDsFqZE7BK9bbbpToHjeuuA5+Faj9w=',
+		],
+		[
+			one(home, 'link[rel="apple-touch-icon"][sizes="180x180"]').attributes.href,
+			180,
+			'rMJafVXOWoJ2KH6LX1kFBM2n3o83wV6MrCIe9wUYAvk=',
+		],
 	]) {
 		const image = new URL(url, origin);
 		assert.equal(image.origin, origin.origin);
-		const metadata = await new Bun.Image(Bun.file(join(out, image.pathname))).metadata();
+		const photo = new Bun.Image(Bun.file(join(out, image.pathname)));
+		const metadata = await photo.metadata();
 		assert.deepEqual([metadata.format, metadata.width, metadata.height], ['png', size, size], url);
+		assert.equal(sha256(await photo.png().bytes()), expected, `Review the ${size}px Pale Blue Dot crop`);
 	}
 	for (const [html, type, path] of [
 		[home, 'Person', '/'],
@@ -155,6 +200,7 @@ try {
 	assert(!postFixture.includes('/js/contents.'), 'Unsectioned article loads unused navigation');
 	assert(postFixture.includes('An italic subtitle for a post'), 'Post subtitle missing');
 	one(postFixture, '.article-prose p .katex-mathml math');
+	assert.equal(one(postFixture, '#eq-order .equation-number').text.trim(), '(1)', 'Numbering restarts per article');
 	for (const [article, count] of [
 		[page, 1],
 		[postFixture, 2],
@@ -213,6 +259,10 @@ try {
 		assert.notEqual(invalid.status, 0, 'Invalid writing format must fail the build');
 		assert((invalid.stdout + invalid.stderr).includes('format must be post or essay'));
 	}
+	writeFileSync(invalidFile, '---\ntitle: Unlinked\ndate: 2026-01-01\nformat: post\n---\n## \\(x\\)\n');
+	const unlinked = runHugo('--minify');
+	assert.notEqual(unlinked.status, 0, 'A heading without a fragment target must fail the build');
+	assert.match(unlinked.stdout + unlinked.stderr, /heading needs an explicit ID.*invalid\.md/);
 	rmSync(invalidFile);
 	const draft = join(temp, 'content/writing/draft.md');
 	cpSync('tests/fixtures/draft.md', draft);
@@ -224,6 +274,7 @@ try {
 		'writing/index.html',
 		'writing/posts/index.html',
 		'tags/programming/index.html',
+		'sitemap.xml',
 		'rss.xml',
 		'writing/rss.xml',
 		'writing/posts/rss.xml',
@@ -273,11 +324,13 @@ try {
 	);
 	for (const [clock, published] of [
 		['2026-09-19T17:59:59Z', false],
+		['2026-09-19T18:00:00Z', true],
 		['2026-09-19T18:00:01Z', true],
 	]) {
 		build('--clock', clock);
 		const articlePath = join(out, 'writing/local-date/index.html');
 		assert.equal(existsSync(articlePath), published, 'Plain dates must use the site timezone');
+		assert.equal(read('sitemap.xml').includes('/writing/local-date/'), published, 'Sitemap publication differs');
 		assert.equal(
 			read('index.html').includes('some of my writing'),
 			published,
@@ -303,6 +356,31 @@ try {
 			const article = readFileSync(articlePath, 'utf8');
 			assert(article.includes('<time datetime="2026-09-20">September 20, 2026</time>'));
 		}
+	}
+	// The essay displaces one post in the combined feeds, but must not consume a slot in the posts feed.
+	cpSync('tests/fixtures/math.md', join(temp, 'content/writing/essay.md'));
+	const posts = ['local-date'];
+	for (let day = 30; day >= 1; day--) {
+		const name = `post-${day}`;
+		posts.push(name);
+		writeFileSync(
+			join(temp, `content/writing/${name}.md`),
+			`---\ntitle: ${name}\ndate: 2025-01-${String(day).padStart(2, '0')}\nformat: post\n---\nText.\n`,
+		);
+	}
+	build('--clock', '2026-09-20T00:00:00Z');
+	const combined = ['local-date', 'essay', ...posts.slice(1)];
+	for (const [path, names] of [
+		['rss.xml', combined],
+		['writing/rss.xml', combined],
+		['writing/posts/rss.xml', posts],
+	]) {
+		const items = Bun.XML.parse(read(path)).rss.channel.item;
+		assert.deepEqual(
+			items.map((item) => item.link),
+			names.slice(0, 30).map((name) => new URL(`/writing/${name}/`, origin).href),
+			`${path} must contain the newest 30 matching articles`,
+		);
 	}
 	console.log(
 		'Passed: writing archives, tags, drafts, empty states, math, equations, typography, dates, timezone, subtitles, biography, RSS, and conditional assets.',

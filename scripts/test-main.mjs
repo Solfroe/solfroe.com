@@ -11,6 +11,7 @@ for (const [stored, systemDark, initial, afterChange] of [
 	[null, false, 'light', 'dark'],
 	['light', true, 'light', 'light'],
 	['dark', true, 'dark', 'dark'],
+	['dark', false, 'dark', 'dark'],
 	['invalid', true, 'dark', 'light'],
 	['unavailable', true, 'dark', 'light'],
 ]) {
@@ -22,7 +23,7 @@ for (const [stored, systemDark, initial, afterChange] of [
 	const window = new Element();
 	const button = new Element();
 	button.hidden = true;
-	button.dataset = { copy: 'Solfroe' };
+	button.dataset = { copy: 'fixture-user' };
 	const fallback = new Element();
 	button.parentElement = { querySelector: (selector) => (selector === '.discord-fallback' ? fallback : null) };
 	const notice = new Element();
@@ -39,6 +40,7 @@ for (const [stored, systemDark, initial, afterChange] of [
 	let copied;
 	let clipboardFails = false;
 	let saved;
+	let preference = stored;
 	const clock = timers();
 	const context = {
 		document: {
@@ -55,11 +57,12 @@ for (const [stored, systemDark, initial, afterChange] of [
 		localStorage: {
 			getItem(key) {
 				if (stored === 'unavailable') throw new Error('Storage unavailable');
-				return key === 'theme' ? stored : null;
+				return key === 'theme' ? preference : null;
 			},
 			setItem(key, value) {
 				if (stored === 'unavailable') throw new Error('Storage unavailable');
 				saved = [key, value];
+				preference = value;
 			},
 		},
 		navigator: {
@@ -97,10 +100,20 @@ for (const [stored, systemDark, initial, afterChange] of [
 	window.emit('storage', { key: 'other', newValue: afterChange });
 	checkTheme(manual);
 	for (const choice of ['light', 'dark', null, 'invalid']) {
+		preference = choice;
 		window.emit('storage', { key: 'theme', newValue: choice });
 		checkTheme(['light', 'dark'].includes(choice) ? choice : system.matches ? 'dark' : 'light');
 	}
-	window.emit('storage', { key: 'theme', newValue: system.matches ? 'light' : 'dark' });
+	preference = system.matches ? 'light' : 'dark';
+	window.emit('storage', { key: 'theme', newValue: preference });
+	if (stored !== 'unavailable') {
+		// Queued events can arrive after another tab has saved a newer choice.
+		window.emit('storage', { key: 'theme', newValue: preference === 'dark' ? 'light' : 'dark' });
+		checkTheme(preference);
+		window.emit('storage', { key: null, newValue: null });
+		checkTheme(preference);
+	}
+	preference = null;
 	window.emit('storage', { key: null, newValue: null });
 	assert.equal(root.dataset.themeChoice, 'system', 'Clearing storage must restore the system preference');
 	checkTheme(system.matches ? 'dark' : 'light');
@@ -114,7 +127,7 @@ for (const [stored, systemDark, initial, afterChange] of [
 		assert.equal(fallback.hidden, true);
 		assert.equal(button.hidden, false, 'The clipboard control must become visible with JavaScript');
 		await button.emit('click');
-		assert.equal(copied, 'Solfroe');
+		assert.equal(copied, 'fixture-user');
 		assert.equal(notice.textContent, 'Discord username copied.');
 		assert(notice.classes.has('visible'));
 		clock.advance(3500);
@@ -129,6 +142,8 @@ for (const [stored, systemDark, initial, afterChange] of [
 		assert(notice.classes.has('visible'), 'An earlier timeout must not hide a newer notice');
 		clock.advance(2000);
 		assert(!notice.classes.has('visible'));
+		await button.emit('click');
+		assert(notice.classes.has('visible'), 'A failed copy must show its own notice');
 	}
 }
 console.log(

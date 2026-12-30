@@ -1,20 +1,22 @@
 # Third-party notices
 
-- Newsreader, The Newsreader Project Authors:
-  [SIL Open Font License 1.1](static/licenses/newsreader.txt).
-  Distributed by @fontsource-variable/newsreader 5.3.0.
-- KaTeX 0.19.1 stylesheet and fonts: [MIT license](static/licenses/katex.txt),
-  Khan Academy and contributors.
-  Hugo provides its embedded KaTeX renderer.
+The [CC0 dedication](LICENSING.md) excludes third-party material.
 
-The complete upstream license texts are in [static/licenses/](static/licenses/)
-and distributed with the site. Build dependencies retain the license files included in their packages.
+## Fonts and stylesheets
 
-The [Pale Blue Dot](assets/images/Pale_Blue_Dot.png) photograph was taken by
-NASA’s Voyager 1 spacecraft. Cropped and resized versions are used for the site’s
-browser icons and link previews.
-Image credit: NASA/JPL.
-See the [JPL image use policy](https://www.jpl.nasa.gov/jpl-image-use-policy/).
+- **Newsreader.** The site uses the normal and italic Latin variable fonts by
+  The Newsreader Project Authors, distributed through `@fontsource-variable/newsreader`
+  under the [SIL Open Font License 1.1](static/licenses/newsreader.txt).
+- **KaTeX.** Hugo renders math at build time with its embedded KaTeX engine.
+  The site serves the stylesheet and fonts from the `katex` package by Khan Academy
+  and other contributors under the [MIT license](static/licenses/katex.txt).
 
-Third-party material retains its own terms and is excluded from the project's
-CC0 dedication, as described in [LICENSING.md](LICENSING.md).
+Both versions are pinned in [`package.json`](package.json). The site distributes
+the [license texts](static/licenses/) under `/licenses/`.
+
+## Pale Blue Dot
+
+NASA’s Voyager 1 spacecraft took [Pale Blue Dot](https://www.jpl.nasa.gov/images/pia00452-solar-system-portrait-earth-as-pale-blue-dot/).
+The site crops and resizes the [image](assets/images/Pale_Blue_Dot.png) for browser icons and link previews.
+
+Image courtesy of NASA/JPL. See the [JPL image use policy](https://www.jpl.nasa.gov/jpl-image-use-policy/).

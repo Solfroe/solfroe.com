@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import { checkOutput, checkSite } from './check.mjs';
 import { siteBaseURL } from './config.mjs';
@@ -54,6 +55,13 @@ try {
 	assert.throws(() => checkSite(checks), /broken asset or link/);
 	writeFileSync(join(checks, 'image.png'), 'image');
 	checkSite(checks);
+	writeFileSync(
+		css,
+		'/* url(unused.png) */ body { content: "url(text.png)"; background: URL("../my image(1).png"); }',
+	);
+	assert.throws(() => checkSite(checks), /broken asset or link \.\.\/my image\(1\)\.png/);
+	writeFileSync(join(checks, 'my image(1).png'), 'image');
+	checkSite(checks);
 	const originalURL = process.env.SITE_BASE_URL;
 	try {
 		process.env.SITE_BASE_URL = 'https://alternate.example/';
@@ -84,27 +92,58 @@ try {
 		else process.env.SITE_BASE_URL = originalURL;
 	}
 
-	const site = join(temp, 'site');
-	mkdirSync(site);
+	const site = join(temp, 'dist');
 	const home = join(site, 'index.html');
-	const anchors = ['computers', 'science', 'philosophy', 'other-things'].map((id) => `<h2 id="${id}"></h2>`).join('');
-	for (const route of ['404.html', 'rss.xml', 'robots.txt']) writeFileSync(join(site, route), '');
+	const ids = ['computers', 'science', 'philosophy', 'other-things'];
+	const anchors = ids.map((id) => `<h2 id="${id}"></h2>`).join('');
+	function checkRequiredRoutes(routes) {
+		for (const route of routes) {
+			const file = join(site, route);
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, file === home ? anchors : '');
+		}
+		checkOutput(site);
+		for (const route of routes) {
+			const file = join(site, route);
+			const original = readFileSync(file);
+			rmSync(file);
+			assert.throws(() => checkOutput(site), { message: `Missing route ${route}` });
+			writeFileSync(file, original);
+		}
+	}
+	checkRequiredRoutes(['index.html', '404.html', 'rss.xml', 'sitemap.xml', 'robots.txt']);
+	for (const id of ids) {
+		writeFileSync(home, anchors.replace(`id="${id}"`, ''));
+		assert.throws(() => checkOutput(site), { message: `Missing homepage anchor ${id}` });
+	}
 	writeFileSync(home, anchors);
-	assert.throws(() => checkOutput(site), /Missing route sitemap\.xml/);
-	writeFileSync(join(site, 'sitemap.xml'), '');
-	writeFileSync(home, '');
-	assert.throws(() => checkOutput(site), /Missing homepage anchor/);
-	writeFileSync(home, anchors);
-	checkOutput(site);
 	for (const route of ['writing', 'tags']) {
 		mkdirSync(join(site, route));
 		assert.throws(() => checkOutput(site), /Empty writing route/);
 		rmSync(join(site, route), { recursive: true });
 	}
 	mkdirSync(join(site, 'writing'));
-	writeFileSync(join(site, 'writing/index.html'), '');
 	writeFileSync(home, `${anchors}<a href="/writing/">Writing</a>`);
-	assert.throws(() => checkOutput(site), /Missing route (writing|tags)\//);
+	assert.throws(() => checkOutput(site), /missing index for \/writing\//);
+	writeFileSync(join(site, 'writing/index.html'), '');
+	checkRequiredRoutes([
+		'writing/posts/index.html',
+		'writing/essays/index.html',
+		'tags/index.html',
+		'writing/rss.xml',
+		'writing/posts/rss.xml',
+		'writing/essays/rss.xml',
+	]);
+	const build = spawnSync(process.execPath, [resolve('scripts/build.mjs')], {
+		cwd: temp,
+		env: { ...process.env, SITE_BASE_URL: 'https://example.test/subpath/', HUGO_BIN: join(temp, 'must-not-start') },
+		encoding: 'utf8',
+	});
+	assert.ifError(build.error);
+	assert.equal(build.status, 1);
+	assert.match(build.stderr, /must be an HTTP\(S\) origin/);
+	assert(existsSync(home), 'An invalid base URL must not erase the existing build');
+	checkOutput(site);
 	console.log('Passed: output routes, links, fragments, metadata, accessible targets, and base URL validation.');
 } finally {
 	rmSync(temp, { recursive: true, force: true });

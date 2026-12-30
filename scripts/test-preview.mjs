@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -22,6 +22,41 @@ try {
 	writeFileSync(join(temp, 'layouts/index.html'), 'Preview homepage {{ site.BaseURL }}');
 	writeFileSync(join(temp, 'layouts/_default/single.html'), '{{ .Content }}');
 	writeFileSync(join(temp, 'content/draft.md'), '---\ntitle: Draft\ndraft: true\n---\nDraft preview content.\n');
+	const preview = resolve('scripts/preview.mjs');
+	// With Bun as HUGO_BIN, the "server" subcommand runs this recorder without binding a privileged port.
+	writeFileSync(join(temp, 'server.js'), 'console.log(JSON.stringify(process.argv.slice(2))); process.exit(23);');
+	function runPreview(port, binary) {
+		const result = spawnSync(process.execPath, [preview, '--host', 'localhost', '--port', port], {
+			cwd: temp,
+			env: { ...process.env, HUGO_BIN: binary },
+			encoding: 'utf8',
+			timeout: 5000,
+		});
+		assert.ifError(result.error);
+		return result;
+	}
+	for (const port of ['0', '65536', '0x500', '1e4']) {
+		const invalid = runPreview(port, process.execPath);
+		assert.equal(invalid.status, 1);
+		assert.match(invalid.stderr, /port must be a decimal integer from 1 to 65535/i);
+		assert.equal(invalid.stdout, '', 'Invalid input must not start Hugo');
+	}
+	for (const port of ['1', '65535']) {
+		const result = runPreview(port, process.execPath);
+		assert.equal(result.status, 23, 'The wrapper must propagate the server exit code');
+		const args = JSON.parse(result.stdout);
+		for (const [flag, value] of [
+			['--bind', 'localhost'],
+			['--port', port],
+			['--baseURL', `http://localhost:${port}/`],
+		]) {
+			assert(args.includes(flag));
+			assert.equal(args[args.indexOf(flag) + 1], value, flag);
+		}
+	}
+	const missing = runPreview('1313', join(temp, 'missing-hugo'));
+	assert.equal(missing.status, 1);
+	assert.match(missing.stderr, /Unable to start Hugo:/);
 	// Restart without --drafts in the same directory to catch stale preview output.
 	for (const drafts of [true, false]) {
 		const socket = createServer().listen(0, '127.0.0.1');
@@ -30,12 +65,12 @@ try {
 		await new Promise((resolve) => socket.close(resolve));
 		// Exercise DEV_PORT on the first start and the CLI override on the second.
 		const args = drafts ? ['--drafts'] : ['--port', String(port)];
-		const server = spawn(process.execPath, [resolve('scripts/preview.mjs'), ...args], {
+		const server = spawn(process.execPath, [preview, ...args], {
 			cwd: temp,
 			env: {
 				...process.env,
 				HUGO_BIN: /[\\/]/.test(hugo) ? resolve(hugo) : hugo,
-				DEV_PORT: drafts ? String(port) : '0',
+				DEV_PORT: drafts ? `0${port}` : '0',
 			},
 			detached: true,
 			stdio: ['ignore', 'pipe', 'pipe'],

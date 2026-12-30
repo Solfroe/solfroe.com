@@ -23,7 +23,12 @@
 		});
 		window.addEventListener('storage', (event) => {
 			if (event.key !== 'theme' && event.key !== null) return;
-			setTheme(event.newValue);
+			// A newer choice may have been saved while this event was queued.
+			let choice = event.newValue;
+			try {
+				choice = localStorage.getItem('theme');
+			} catch {}
+			setTheme(choice);
 		});
 	}
 	function fragmentTarget(hash = location.hash) {

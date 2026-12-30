@@ -4,7 +4,7 @@ date: 2026-01-01
 format: essay
 tags: [programming, mathematics]
 description: 'Mathematics, code, and notes in an essay.'
-subtitle: 'A careful look at "math"'
+subtitle: 'A *careful* look at "math"'
 abstract: A quoted abstract with a writer's apostrophe.
 ---
 ## Inline and block math
@@ -25,6 +25,12 @@ S = k_{\mathrm B}\ln\Omega
 {{< /equation >}}
 
 See {{< eqref "entropy" "equation (1)" >}}.
+
+{{< equation id="mass" >}}
+E = mc^2
+{{< /equation >}}
+
+See {{< eqref "mass" "equation (2)" >}}.
 
 ```js
 const literal = "code";

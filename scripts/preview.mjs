@@ -7,6 +7,12 @@ const { values } = parseArgs({
 		drafts: { type: 'boolean', default: false },
 	},
 });
+// Hugo parses a leading zero as octal. Use the same decimal port for the listener and the base URL.
+const port = Number(values.port);
+if (!/^\d+$/.test(values.port) || port < 1 || port > 65535) {
+	console.error('Preview port must be a decimal integer from 1 to 65535.');
+	process.exit(1);
+}
 const server = spawn(
 	process.env.HUGO_BIN || 'hugo',
 	[
@@ -15,9 +21,9 @@ const server = spawn(
 		'--bind',
 		values.host,
 		'--port',
-		values.port,
+		String(port),
 		'--baseURL',
-		`http://localhost:${values.port}/`,
+		`http://localhost:${port}/`,
 		'--appendPort=false',
 		'--disableLiveReload',
 		'--disableFastRender',

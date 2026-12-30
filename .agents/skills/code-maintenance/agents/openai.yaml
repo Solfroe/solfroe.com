@@ -1,3 +1,2 @@
-interface:
-  display_name: "Site Code Maintenance"
-  short_description: "Maintain and audit solfroe.com code"
+policy:
+    allow_implicit_invocation: false

@@ -1,3 +1,2 @@
-{{- /* Preserve inline TeX once in metadata, without KaTeX's visual and accessible copies. */ -}}
-{{- $source := replaceRE `\\\((.*?)\\\)` "`$1`" . -}}
-{{- return (partial "text.html" $source | plainify | htmlUnescape) -}}
+{{- /* Let the Markdown parser distinguish math from literal code in metadata. */ -}}
+{{- return ((page.Markup "metadata").RenderString . | plainify | htmlUnescape) -}}

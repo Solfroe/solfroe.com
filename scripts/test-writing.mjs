@@ -32,7 +32,15 @@ export function checkDraftPreview(directory) {
 		assert.equal(select(html, 'a a').length, 0, `${path}: title or heading links must not nest`);
 	}
 	const preview = read('writing/draft');
-	assert.equal(one(preview, 'title').text, 'A draft about E=mc^2 · Ishmaam Khan');
+	const title = 'A draft about E=mc^2 and \\(code\\)';
+	one(preview, '.article-intro h1 a[href="https://example.com/"]');
+	assert.equal(select(preview, '.article-intro h1 .katex-mathml math').length, 2);
+	one(preview, '.abstract .katex-mathml math');
+	assert.equal(one(preview, 'title').text, `${title} · Ishmaam Khan`);
+	assert.equal(JSON.parse(one(preview, 'script[type="application/ld+json"]').text).headline, title);
+	assert(readFileSync(join(directory, 'rss.xml'), 'utf8').includes(`<title>${title}</title>`));
+	one(preview, 'nav a[href="#energy"]');
+	one(preview, '#energy > a.heading-link[href="#energy"]');
 	assert.equal(one(preview, '#sources > a.heading-link').attributes.href, '#sources');
 	assert.equal(select(preview, '#sources > sup > a.footnote-ref').length, 1);
 	assert(!read('').includes('katex.min.css'), 'Math leaked onto home');
@@ -143,6 +151,8 @@ export function checkWriting(directory) {
 		}
 	}
 	assert.equal(one(node, '.writing-metadata time').text, 'January 2, 2024', 'Lists must not use lastmod');
+	const data = JSON.parse(one(post, 'script[type="application/ld+json"]').text);
+	assert.equal(data.datePublished, '2024-01-02T00:00:00+06:00', 'Use the original publication time');
 	assert.equal(
 		one(essays, '.writing-entry p').text,
 		one(essay, 'meta[name="description"]').attributes.content,
@@ -166,6 +176,8 @@ export function checkWriting(directory) {
 	);
 	assert.deepEqual(hrefs(post, '.article-intro .tags a'), ['/tags/programming/', '/tags/nodejs/']);
 	assert.deepEqual(hrefs(essay, '.article-intro .tags a'), ['/tags/programming/', '/tags/mathematics/']);
+	assert.deepEqual(hrefs(essays, '.writing-entry .tags a'), ['/tags/programming/', '/tags/mathematics/']);
+	assert.equal(one(essay, '.article-intro .subtitle em').text, 'careful');
 	const metadata = select(essay, '.article-intro .subtitle, .article-intro .tags, .article-intro .publication');
 	assert.deepEqual(
 		metadata.map(({ attributes }) => attributes.class),

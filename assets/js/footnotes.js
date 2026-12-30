@@ -50,9 +50,13 @@
 		preview.hidden = false;
 		const gap = 8;
 		const inset = 16;
-		const left = Math.max(inset, Math.min(rect.left, innerWidth - preview.offsetWidth - inset));
 		const below = rect.bottom + gap;
-		const top = below + preview.offsetHeight <= innerHeight - inset ? below : rect.top - preview.offsetHeight - gap;
+		const above = rect.top - gap;
+		// Keep the reference clickable when a long note fits on neither side.
+		const space = Math.floor(Math.max(above, innerHeight - below) - inset);
+		preview.style.setProperty('--preview-space', `${space}px`);
+		const left = Math.max(inset, Math.min(rect.left, innerWidth - preview.offsetWidth - inset));
+		const top = below + preview.offsetHeight <= innerHeight - inset ? below : above - preview.offsetHeight;
 		preview.style.left = `${left}px`;
 		preview.style.top = `${Math.max(inset, top)}px`;
 	}

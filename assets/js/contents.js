@@ -57,6 +57,7 @@
 	});
 	wide.addEventListener('change', render);
 	let scheduled = false;
+	let highlighted;
 	function update() {
 		scheduled = false;
 		let current = -1;
@@ -66,10 +67,10 @@
 		headings.forEach((heading, index) => {
 			if (heading && (heading === target || heading.getBoundingClientRect().top <= 120)) current = index;
 		});
-		links.forEach((link, index) => {
-			if (index === current) link.setAttribute('aria-current', 'location');
-			else link.removeAttribute('aria-current');
-		});
+		if (highlighted === links[current]) return;
+		highlighted?.removeAttribute('aria-current');
+		highlighted = links[current];
+		highlighted?.setAttribute('aria-current', 'location');
 	}
 	window.addEventListener(
 		'scroll',

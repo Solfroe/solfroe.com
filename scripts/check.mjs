@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
 import { siteBaseURL } from './config.mjs';
@@ -23,10 +23,20 @@ function walk(dir) {
 	});
 }
 
+function* cssLinks(file) {
+	// Skip comments and string literals. Quoted URLs can contain whitespace and parentheses.
+	const tokens = /\/\*[\s\S]*?\*\/|"[^"]*"|'[^']*'|\burl\(\s*(?:"([^"]+)"|'([^']+)'|([^\s"')]+))\s*\)/gi;
+	for (const [, double, single, bare] of readFileSync(file, 'utf8').matchAll(tokens)) {
+		const url = double ?? single ?? bare;
+		if (url) yield url;
+	}
+}
+
 export function checkSite(directory = 'dist') {
-	const files = walk(directory);
+	const files = new Set(walk(directory));
 	const pages = new Map();
-	for (const file of files.filter((file) => file.endsWith('.html'))) {
+	for (const file of files) {
+		if (!file.endsWith('.html')) continue;
 		const html = readFileSync(file, 'utf8');
 		const page = { ids: new Set(), links: [], controls: [], structuredData: [] };
 		new HTMLRewriter()
@@ -70,25 +80,26 @@ export function checkSite(directory = 'dist') {
 		pages.set(file, page);
 	}
 	const origin = siteBaseURL();
-	function checkLink(file, value) {
+	function checkLinks(file, links) {
 		// A generated directory such as "c#" is a path segment, not a URL fragment.
 		const base = new URL(relative(directory, file).split(sep).map(encodeURIComponent).join('/'), origin);
-		const url = new URL(value, base);
-		if (url.origin !== origin.origin) return;
-		let target = join(directory, decodeURIComponent(url.pathname));
-		assert(existsSync(target), `${file}: broken asset or link ${value}`);
-		if (statSync(target).isDirectory()) target = join(target, 'index.html');
-		assert(existsSync(target), `${file}: missing index for ${value}`);
-		if (url.hash && pages.has(target)) {
-			const id = decodeURIComponent(url.hash.slice(1));
-			assert(pages.get(target).ids.has(id), `${file}: missing fragment ${value}`);
+		for (const value of links) {
+			const url = new URL(value, base);
+			if (url.origin !== origin.origin) continue;
+			const path = join(directory, decodeURIComponent(url.pathname));
+			const target = files.has(path) ? path : join(path, 'index.html');
+			if (!files.has(target)) {
+				assert(existsSync(path), `${file}: broken asset or link ${value}`);
+				assert.fail(`${file}: missing index for ${value}`);
+			}
+			if (url.hash && pages.has(target)) {
+				const id = decodeURIComponent(url.hash.slice(1));
+				assert(pages.get(target).ids.has(id), `${file}: missing fragment ${value}`);
+			}
 		}
 	}
-	for (const [file, page] of pages) for (const link of page.links) checkLink(file, link);
-	for (const file of files.filter((file) => file.endsWith('.css'))) {
-		for (const match of readFileSync(file, 'utf8').matchAll(/url\(\s*["']?([^\s"')]+)["']?\s*\)/g))
-			checkLink(file, match[1]);
-	}
+	for (const [file, page] of pages) checkLinks(file, page.links);
+	for (const file of files) if (file.endsWith('.css')) checkLinks(file, cssLinks(file));
 	return pages;
 }
 

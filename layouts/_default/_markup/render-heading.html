@@ -1,3 +1,6 @@
+{{- if not .Anchor -}}
+	{{- errorf "heading needs an explicit ID such as {#topic} in %s" .Page.File.Path -}}
+{{- end -}}
 <h{{ .Level }} id="{{ .Anchor | safeURL }}" tabindex="-1">
 	{{ if strings.Contains .Text "<a " -}}
 		{{ .Text | safeHTML }}<a class="heading-link" href="#{{ .Anchor | safeURL }}" aria-label="Link to {{ .PlainText }}"><span class="heading-anchor" aria-hidden="true">#</span></a>
